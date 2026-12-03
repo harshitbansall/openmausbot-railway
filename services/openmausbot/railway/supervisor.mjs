@@ -11,7 +11,7 @@
 //
 // Written for this template; see NOTICE.md.
 import { execFileSync } from "node:child_process";
-import { chmodSync, chownSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { PASSWORD_VAR, edgeEnv, edgePort, lookupUser, ownerPassword, passwordRecord, serverEnv, signinEnv, supervise } from "./lib.mjs";
@@ -22,6 +22,8 @@ const EDGE_DIR = join(RUN_DIR, "edge");
 const RECORD = join(EDGE_DIR, "owner.json");
 const APP_DIR = "/app";
 const HERE = "/opt/omb-railway";
+const LEASE_NAME = "openmausbot-server.lease";
+const CHILD_LEASE_DIR = ".openmausbot-server-child";
 
 const log = (line) => console.log(`[railway] ${line}`);
 const fail = (line) => {
@@ -64,6 +66,39 @@ function prepareVolume(app) {
   }
 }
 
+// Railway runs every deployment and every container restart as a new container: a new hostname, pid namespace and
+// boot id, with the volume mounted into only one container at a time. Upstream's data-directory lease therefore always
+// names a container that no longer exists, and its own recovery only clears records that share this container's
+// hostname, so it refuses to start with DataDirLeaseError ("already owned by a process on another machine") after a
+// deploy. Upstream's Cloud home solves the same problem by clearing those records once it holds the volume
+// (clearRecordsFromOtherMachines); this supervisor is about to hold it for the one server it starts, so every record
+// already there is stale. Remove them before the server starts.
+function clearStaleLeases() {
+  const dataDir = process.env.OMB_DATA_DIR || join(DATA_DIR, ".openmausbot");
+  let paths;
+  try {
+    paths = [
+      join(dataDir, LEASE_NAME),
+      join(dataDir, CHILD_LEASE_DIR, LEASE_NAME),
+      ...readdirSync(dataDir)
+        .filter((name) => name.startsWith(`${LEASE_NAME}.reap-`))
+        .map((name) => join(dataDir, name)),
+    ];
+  } catch {
+    return; // no data directory yet: this is a first boot
+  }
+  for (const path of paths) {
+    try {
+      if (statSync(path).isFile()) {
+        rmSync(path, { force: true });
+        log(`removed a stale data-directory lease left by an earlier container: ${path}`);
+      }
+    } catch (error) {
+      if (error?.code !== "ENOENT") log(`could not remove a stale data-directory lease ${path}: ${error.message}`);
+    }
+  }
+}
+
 async function prepareOwnerSignin(edge) {
   rmSync(RUN_DIR, { recursive: true, force: true });
   mkdirSync(RUN_DIR, { mode: 0o755 });
@@ -95,6 +130,7 @@ async function main() {
   }
   const { app, edge } = users();
   prepareVolume(app);
+  clearStaleLeases();
   const recordPath = await prepareOwnerSignin(edge);
 
   const server = serverEnv(process.env, { home: DATA_DIR, user: "maus" });
