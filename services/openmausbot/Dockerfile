@@ -78,8 +78,8 @@ RUN set -eu; \
     grep -rqF 'function isProxied(' "$d"; \
     grep -qF '"127.0.0.1"' "$d/index.js"; \
     grep -qF 'OMB_PUBLIC_URL' "$d/index.js"; \
-    grep -qF 'PROTOCOL_VERSION="2025-11-25"' "$d/index.js"; \
-    ! grep -qF 'protocolVersion<=PROTOCOL_VERSION' "$d/index.js"; \
+    grep -rqF 'PROTOCOL_VERSION="2025-11-25"' "$d"; \
+    ! grep -rqF 'protocolVersion<=PROTOCOL_VERSION' "$d"; \
     test "$(id -u maus)" != 0; \
     test "$(id -u ombedge)" != 0; \
     test -d /app/dist
