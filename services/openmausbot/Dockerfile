@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# OpenMausBot v0.1.184 on Railway.
+# OpenMausBot v0.1.201 on Railway.
 #
 # The official server image (ghcr.io/milind-soni/openmausbot, the Dockerfile's `server` target: harness server,
 # web app, the bots' browser) is used unchanged. This layer adds:
@@ -11,8 +11,8 @@
 #   - railway/: a root supervisor that hands the volume to `maus`, a small owner sign-in page that turns
 #     OPENMAUSBOT_OWNER_PASSWORD into a one-time pairing code, and `omb` for `railway ssh`.
 #
-# Pins (checked 2026-10-30):
-#   OpenMausBot v0.1.134 = commit 0213b7435fc83a936f77c18475ba2a0d7b7c2de4, image built 2026-10-30, linux/amd64 only.
+# Pins (checked 2026-12-10):
+#   OpenMausBot v0.1.201 = commit 3597bf62b61c40ea6adf7b5c9ced599ddf7118b3, image built 2026-12-10, linux/amd64 + linux/arm64.
 #   Caddy 2.11.7 (Docker Hub library/caddy index digest).
 #   Claude Code 2.1.308 (npm "stable" tag, 2026-10-22), Codex 0.166.0 (npm "latest", 2026-10-29).
 # Upgrade: change the tag and digest below (and the engine pins if you like), redeploy; the RUN checks fail the
@@ -29,7 +29,7 @@ FROM caddy:2.11.7@sha256:36c24ad91a7ff7bc4c87fe22bfa8df3c4b18da0773d73fc12ee2c52
 # Copying to a new file drops the image's cap_net_bind_service file capability; the edge uses an unprivileged port.
 RUN cp /usr/bin/caddy /caddy
 
-FROM ghcr.io/milind-soni/openmausbot:v0.1.184@sha256:e06e77444864442f3d4eb55a47c2c009d95135677edd609bbbf7c576f6e50596
+FROM ghcr.io/milind-soni/openmausbot:v0.1.201@sha256:524ea3a3edf53a338b997fb892c78af4ac9e84fa7a5fa5cb5e3e5ce82e9adc50
 
 USER root
 
