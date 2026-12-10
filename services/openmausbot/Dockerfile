@@ -75,7 +75,7 @@ RUN set -eu; \
     test -f "$d/openmausbot.js"; \
     grep -qF '"/api/auth/pairing"' "$d/index.js"; \
     grep -qF '/pair#code=' "$d/index.js"; \
-    grep -qF 'function isProxied(' "$d/index.js"; \
+    grep -rqF 'function isProxied(' "$d"; \
     grep -qF '"127.0.0.1"' "$d/index.js"; \
     grep -qF 'OMB_PUBLIC_URL' "$d/index.js"; \
     grep -qF 'PROTOCOL_VERSION="2025-11-25"' "$d/index.js"; \

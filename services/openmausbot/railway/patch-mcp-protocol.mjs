@@ -1,81 +1,66 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-// Upstream's RemoteMcpClient offers 2025-06-18 and then caps the session to
+// Upstream's remote MCP client offers 2025-06-18 and then caps the session to
 // that version even when the server negotiates 2025-11-25. OpenObserve accepts
 // the handshake but rejects every follow-up that still says 2025-06-18. Offer
 // 2025-11-25 and keep the version the server actually agreed to.
-const bundleTarget = (path) => ({
-  path,
-  replacements: [
-    {
-      what: "offered protocol version",
-      pattern: /PROTOCOL_VERSION="2025-06-18"/g,
-      replacement: 'PROTOCOL_VERSION="2025-11-25"',
-    },
-    {
-      what: "negotiated protocol version",
-      pattern:
-        /this\.protocolVersion=(result\d*)\.protocolVersion<=PROTOCOL_VERSION\?\1\.protocolVersion:PROTOCOL_VERSION/g,
-      replacement: "this.protocolVersion=$1.protocolVersion",
-    },
-  ],
-  verify: (source) =>
-    !source.includes('PROTOCOL_VERSION="2025-06-18"') &&
-    !source.includes("protocolVersion<=PROTOCOL_VERSION") &&
-    source.includes('PROTOCOL_VERSION="2025-11-25"'),
-});
+//
+// The client lives in a hashed chunk now (index.js in older builds), so scan
+// every bundle file instead of guessing a filename.
+const OFFER = /(?<![A-Za-z0-9_])PROTOCOL_VERSION\s*=\s*"2025-06-18"/g;
+const CAP = /(this\.protocolVersion)\s*=\s*(result\d*\.protocolVersion)\s*<=\s*PROTOCOL_VERSION\s*\?\s*\2\s*:\s*PROTOCOL_VERSION/g;
+const PATCHED = /(?<![A-Za-z0-9_])PROTOCOL_VERSION\s*=\s*"2025-11-25"/;
+const CAP_LEFT = /<=\s*PROTOCOL_VERSION/;
 
 const base = (process.argv[2] ?? "/app/dist-server").replace(/\/$/, "");
 
-const targets = [
-  { ...bundleTarget(`${base}/index.js`), required: true },
-  { ...bundleTarget(`${base}/mcp-remote-proxy.js`), required: false },
-  {
-    path: `${base}/server/mcp-http.js`,
-    required: false,
-    replacements: [
-      {
-        what: "offered protocol version",
-        pattern: 'const PROTOCOL_VERSION = "2025-06-18";',
-        replacement: 'const PROTOCOL_VERSION = "2025-11-25";',
-      },
-      {
-        what: "negotiated protocol version",
-        pattern:
-          "this.protocolVersion = result.protocolVersion <= PROTOCOL_VERSION ? result.protocolVersion : PROTOCOL_VERSION;",
-        replacement: "this.protocolVersion = result.protocolVersion;",
-      },
-    ],
-    verify: (source) =>
-      !source.includes("2025-06-18") &&
-      !source.includes("protocolVersion <= PROTOCOL_VERSION") &&
-      source.includes('const PROTOCOL_VERSION = "2025-11-25";'),
-  },
-];
+function* bundleFiles(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) yield* bundleFiles(path);
+    else if (entry.isFile() && /\.(?:js|mjs)$/u.test(entry.name)) yield path;
+  }
+}
 
-for (const target of targets) {
-  if (!existsSync(target.path)) {
-    if (target.required) {
-      throw new Error(`${target.path}: required MCP client bundle is missing`);
-    }
-    console.log(`Skipped MCP protocol patch for ${target.path} (not present)`);
+const patched = [];
+const already = [];
+const failed = [];
+const candidates = [];
+
+for (const path of bundleFiles(base)) {
+  const before = readFileSync(path, "utf8");
+  if (!before.includes("2025-06-18") && !before.includes("PROTOCOL_VERSION")) continue;
+  if (before.includes("2025-06-18") || before.includes("PROTOCOL_VERSION")) candidates.push(path);
+
+  const after = before.replace(OFFER, 'PROTOCOL_VERSION="2025-11-25"').replace(CAP, "$1=$2");
+  if (after === before) {
+    if (PATCHED.test(before) && !CAP_LEFT.test(before)) already.push(path);
     continue;
   }
-
-  let source = readFileSync(target.path, "utf8");
-
-  for (const { what, pattern, replacement } of target.replacements) {
-    const next = source.replace(pattern, replacement);
-    if (next === source) {
-      throw new Error(`${target.path}: ${what} pattern did not match`);
-    }
-    source = next;
+  if (!PATCHED.test(after)) {
+    failed.push(`${path}: patch ran but 2025-11-25 is missing`);
+    continue;
   }
-
-  if (!target.verify(source)) {
-    throw new Error(`${target.path}: MCP protocol patch verification failed`);
+  if (CAP_LEFT.test(after)) {
+    failed.push(`${path}: negotiation cap is still present`);
+    continue;
   }
+  writeFileSync(path, after);
+  patched.push(path);
+}
 
-  writeFileSync(target.path, source);
-  console.log(`Patched MCP protocol negotiation in ${target.path}`);
+if (failed.length) {
+  throw new Error(`MCP protocol patch failed:\n${failed.join("\n")}`);
+}
+
+if (patched.length) {
+  for (const path of patched) console.log(`Patched MCP protocol negotiation in ${path}`);
+} else if (already.length) {
+  for (const path of already) console.log(`MCP protocol already offers 2025-11-25 in ${path}`);
+} else {
+  throw new Error(
+    `MCP protocol patch found no client to patch in ${base}. ` +
+      `Files containing the version constants: ${candidates.slice(0, 8).join(", ") || "none"}`,
+  );
 }
